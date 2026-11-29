@@ -17,6 +17,7 @@ from database.dao.note_dao import note_dao
 from database.dao.tag_dao import tag_dao
 from database.dao.task_dao import task_dao
 from utils.logger import logger
+from utils import note_lock
 
 
 def _execute_tool(
@@ -126,7 +127,11 @@ def _execute_tool(
                 f"[AI][tool] list_notes -> note_dao.get_user_notes user={user_id} "
                 f"limit={limit} dao_params={params}"
             )
-            result = note_dao.get_user_notes(user_id, skip=0, limit=limit, **params)
+            result = note_dao.get_user_notes(
+                user_id, skip=0, limit=limit,
+                exclude_folder_ids=note_lock.locked_folder_ids_for_user(user_id),
+                **params,
+            )
             logger.info(f"[AI][tool] list_notes <- count={len(result)}")
             return {"notes": result, "count": len(result)}
 
@@ -152,7 +157,11 @@ def _execute_tool(
             if tool_input.get("folder_id"): update_data["folder_id"] = tool_input["folder_id"]
             if tool_input.get("tags"): update_data["tags"] = [t.strip() for t in tool_input["tags"].split(",")]
             note_dao.update_note(tool_input["note_id"], user_id, update_data)
-            return note_dao.get_note_by_id(tool_input["note_id"], user_id)
+            updated = note_dao.get_note_by_id(tool_input["note_id"], user_id)
+            if note_lock.note_is_locked(updated, user_id):
+                # 加密文件夹内的笔记内容不通过 AI 回传，只确认更新结果
+                return {"success": True, "message": "笔记已更新（所在文件夹已加密，内容不回显）"}
+            return updated
 
         elif tool_name == "delete_note":
             note_dao.delete_note(tool_input["note_id"], user_id)

@@ -2,6 +2,7 @@ import axios from 'axios';
 import { message, modalApi } from '../utils/antdApp';
 import { getApiBaseUrl, usesRemoteServer } from '../utils/platform';
 import { isBookmarked, removeBookmark, getCurrentPath } from '../utils/bookmarks';
+import { getUnlockHeaderValue } from '../services/noteLock';
 
 const api = axios.create({
   timeout: 30000,
@@ -22,6 +23,12 @@ api.interceptors.request.use(
     const token = localStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    // 加密笔记文件夹的解锁令牌（多个用逗号分隔，后端无状态校验）
+    const unlockTokens = getUnlockHeaderValue();
+    if (unlockTokens) {
+      config.headers['X-Note-Unlock'] = unlockTokens;
     }
     return config;
   },
@@ -73,6 +80,16 @@ export async function tryRefreshToken(): Promise<string | null> {
   }
 }
 
+// 笔记文件夹加密：解锁失败或笔记被锁定，都由调用方自行提示
+function isSilentNoteLockError(
+  error: { response?: { status?: number; data?: { code?: string } } },
+  originalRequest?: { url?: string }
+): boolean {
+  if (error.response?.status !== 403) return false;
+  if (error.response?.data?.code === 'note_folder_locked') return true;
+  return /\/note-folders\/[^/]+\/unlock$/.test(originalRequest?.url || '');
+}
+
 // 响应拦截器
 api.interceptors.response.use(
   (response) => {
@@ -122,6 +139,8 @@ api.interceptors.response.use(
       } finally {
         isRefreshing = false;
       }
+    } else if (isSilentNoteLockError(error, originalRequest)) {
+      // 笔记文件夹加密相关错误：由笔记页/解锁弹窗给出更精确的提示，避免重复 toast
     } else if (error.response?.status === 404) {
       const currentPath = getCurrentPath();
       if (isBookmarked(currentPath)) {

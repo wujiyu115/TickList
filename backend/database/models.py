@@ -368,6 +368,8 @@ class NoteFolderModel(Base):
     parent_id = Column(String(36), nullable=True)  # 支持多层嵌套
     color = Column(String(50), default='#1677ff')
     order = Column(Integer, default=0)
+    # 访问密码（bcrypt 哈希），为空表示不加密
+    password_hash = Column(String(255), nullable=True)
     created_at = Column(String(50))
     updated_at = Column(String(50))
     

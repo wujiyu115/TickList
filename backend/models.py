@@ -574,6 +574,7 @@ class NoteFolder:
         parent_id: Optional[str] = None,
         color: str = '#1677ff',
         order: int = 0,
+        password_hash: Optional[str] = None,
         created_at: Optional[datetime] = None,
         updated_at: Optional[datetime] = None
     ):
@@ -583,6 +584,7 @@ class NoteFolder:
         self.parent_id = parent_id
         self.color = color
         self.order = order
+        self.password_hash = password_hash
         self.created_at = created_at or datetime.now()
         self.updated_at = updated_at or datetime.now()
     
@@ -594,6 +596,7 @@ class NoteFolder:
             'parent_id': self.parent_id,
             'color': self.color,
             'order': self.order,
+            'password_hash': self.password_hash,
             'created_at': self.created_at.isoformat() if isinstance(self.created_at, datetime) else self.created_at,
             'updated_at': self.updated_at.isoformat() if isinstance(self.updated_at, datetime) else self.updated_at,
         }

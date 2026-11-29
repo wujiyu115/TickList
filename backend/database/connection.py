@@ -104,6 +104,9 @@ class DatabaseConnection:
                 ('font_color', 'VARCHAR(50)'),
                 ('is_pinned', 'BOOLEAN DEFAULT 0'),
             ],
+            'note_folders': [
+                ('password_hash', 'VARCHAR(255)'),
+            ],
             'tokens': [
                 ('family_id', 'VARCHAR(36)'),
                 ('name', 'VARCHAR(200)'),

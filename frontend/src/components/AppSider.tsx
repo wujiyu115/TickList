@@ -25,6 +25,8 @@ import {
   ArrowDownOutlined,
   PushpinOutlined,
   InboxOutlined as ArchiveOutlined,
+  LockOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Dropdown, Modal, Input, Select, Button, Radio, Checkbox, Tabs } from 'antd';
@@ -37,6 +39,12 @@ import { useTaskContext } from '../contexts/TaskContext';
 import { getTags, createTag, updateTag, deleteTag } from '../api/tag';
 import { getFilters, createFilter, updateFilter, deleteFilter } from '../api/filter';
 import { getNoteFolders, createNoteFolder, deleteNoteFolder, updateNoteFolder } from '../api/note';
+import NoteUnlockModal from './NoteUnlockModal';
+import {
+  clearUnlockToken,
+  getMissingLockedAncestors,
+  isFolderLocked,
+} from '../services/noteLock';
 import { getNotes, createNote } from '../api/note';
 
 interface AppSiderProps {
@@ -185,8 +193,12 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
   const [createNoteFolderModalVisible, setCreateNoteFolderModalVisible] = useState(false);
   const [newNoteFolderName, setNewNoteFolderName] = useState('');
   const [newNoteFolderColor, setNewNoteFolderColor] = useState('#1677ff');
+  const [newNoteFolderPassword, setNewNoteFolderPassword] = useState('');
   const [createNoteFolderLoading, setCreateNoteFolderLoading] = useState(false);
   const [hoveredNoteFolderId, setHoveredNoteFolderId] = useState<string | null>(null);
+  // 解锁流程：需要依次输入密码的锁定文件夹队列 + 解锁后要展开的文件夹
+  const [noteUnlockQueue, setNoteUnlockQueue] = useState<NoteFolder[]>([]);
+  const [noteUnlockTargetId, setNoteUnlockTargetId] = useState<string | null>(null);
 
   // 判断是否是笔记视图
   const isNoteView = location.pathname === '/notes';
@@ -301,18 +313,25 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
       message.warning('请输入文件夹名称');
       return;
     }
+    const password = newNoteFolderPassword.trim();
+    if (password && password.length < 4) {
+      message.warning('访问密码至少 4 位');
+      return;
+    }
     setCreateNoteFolderLoading(true);
     try {
       await createNoteFolder({
         name: newNoteFolderName.trim(),
         color: newNoteFolderColor,
         parent_id: null,
-        order: 0
+        order: 0,
+        ...(password ? { password } : {}),
       });
       message.success('文件夹创建成功');
       setCreateNoteFolderModalVisible(false);
       setNewNoteFolderName('');
       setNewNoteFolderColor('#1677ff');
+      setNewNoteFolderPassword('');
       loadNoteFolders();
     } catch (e) {
       message.error('创建文件夹失败');
@@ -381,6 +400,13 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
   
   // 在指定文件夹下创建笔记
   const handleCreateNoteInFolder = async (folderId: string) => {
+    const missing = getMissingLockedAncestors(folderId, noteFolders);
+    if (missing.length > 0) {
+      message.info('请先输入访问密码解锁该文件夹');
+      setNoteUnlockQueue(missing);
+      setNoteUnlockTargetId(folderId);
+      return;
+    }
     try {
       const newNote = await createNote({
         title: '新建笔记',
@@ -397,6 +423,93 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
     }
   };
 
+  // 点击笔记文件夹：加密文件夹先校验密码再展开
+  const handleNoteFolderClick = (folder: NoteFolder) => {
+    const missing = getMissingLockedAncestors(folder.id, noteFolders);
+    if (missing.length > 0) {
+      setNoteUnlockQueue(missing);
+      setNoteUnlockTargetId(folder.id);
+      onNavigate?.();
+      return;
+    }
+    setNoteCollapsedFolders(prev => ({ ...prev, [folder.id]: !prev[folder.id] }));
+    onNavigate?.();
+  };
+
+  // 解锁流程结束：继续下一个锁定文件夹，或刷新笔记列表并展开目标文件夹
+  const handleNoteUnlockComplete = (folderId: string) => {
+    const remaining = noteUnlockQueue.filter(folder => folder.id !== folderId);
+    if (remaining.length > 0) {
+      setNoteUnlockQueue(remaining);
+      return;
+    }
+    const targetId = noteUnlockTargetId;
+    setNoteUnlockQueue([]);
+    setNoteUnlockTargetId(null);
+    if (targetId) {
+      setNoteCollapsedFolders(prev => ({ ...prev, [targetId]: false }));
+    }
+    loadNotes();
+  };
+
+  const closeNoteUnlock = () => {
+    setNoteUnlockQueue([]);
+    setNoteUnlockTargetId(null);
+  };
+
+  // 设置 / 修改文件夹访问密码
+  const handleSetNoteFolderPassword = (folder: NoteFolder) => {
+    let password = '';
+    modalApi.confirm({
+      title: folder.is_locked ? '修改访问密码' : '设置访问密码',
+      content: (
+        <div>
+          <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--ant-color-text-secondary)' }}>
+            设置后，「{folder.name}」及其子文件夹中的笔记需要输入密码才能查看。
+          </div>
+          <Input.Password
+            autoFocus
+            placeholder="请输入密码（至少 4 位）"
+            onChange={(event) => { password = event.target.value; }}
+          />
+        </div>
+      ),
+      okText: '保存',
+      cancelText: '取消',
+      onOk: async () => {
+        const value = password.trim();
+        if (value.length < 4) {
+          message.warning('密码至少 4 位');
+          throw new Error('invalid note folder password');
+        }
+        await updateNoteFolder(folder.id, { password: value });
+        // 改密后旧令牌失效，清掉本地缓存，后续访问需重新输入
+        clearUnlockToken(folder.id);
+        message.success('访问密码已设置');
+        loadNoteFolders();
+        loadNotes();
+      },
+    });
+  };
+
+  // 取消文件夹访问密码
+  const handleClearNoteFolderPassword = (folder: NoteFolder) => {
+    modalApi.confirm({
+      title: '取消访问密码',
+      content: `确定取消「${folder.name}」的访问密码吗？取消后文件夹内的笔记将直接可见。`,
+      okText: '取消密码',
+      okButtonProps: { danger: true },
+      cancelText: '保留',
+      onOk: async () => {
+        await updateNoteFolder(folder.id, { clear_password: true });
+        clearUnlockToken(folder.id);
+        message.success('访问密码已取消');
+        loadNoteFolders();
+        loadNotes();
+      },
+    });
+  };
+
   // 笔记文件夹右键菜单
   const getNoteFolderContextMenuItems = (folder: NoteFolder): MenuProps['items'] => [
     {
@@ -409,6 +522,18 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
       label: '重命名',
       onClick: () => handleRenameNoteFolder(folder)
     },
+    {
+      key: 'set-password',
+      label: folder.is_locked ? '修改访问密码' : '设置访问密码',
+      icon: <LockOutlined />,
+      onClick: () => handleSetNoteFolderPassword(folder)
+    },
+    ...(folder.is_locked ? [{
+      key: 'clear-password',
+      label: '取消访问密码',
+      icon: <UnlockOutlined />,
+      onClick: () => handleClearNoteFolderPassword(folder)
+    }] : []),
     {
       key: 'delete',
       label: '删除',
@@ -1625,12 +1750,13 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
                   const isSelected = searchParams.get('folder_id') === folder.id;
                   const isHovered = hoveredNoteFolderId === folder.id;
                   const isExpanded = !noteCollapsedFolders[folder.id];
+                  const isLocked = isFolderLocked(folder.id, noteFolders);
                   const folderNotes = notes.filter(n => n.folder_id === folder.id).sort((a, b) => a.order - b.order);
                   return (
                     <div key={folder.id}>
                       <div
                         className={`list-item ${isSelected ? 'active' : ''}`}
-                        onClick={(e) => { e.stopPropagation(); setNoteCollapsedFolders(prev => ({ ...prev, [folder.id]: !prev[folder.id] })); onNavigate?.(); }}
+                        onClick={(e) => { e.stopPropagation(); handleNoteFolderClick(folder); }}
                         onContextMenu={(e) => { e.preventDefault(); setMobileMenuKey(`noteFolder-${folder.id}`); }}
                         onTouchStart={() => handleItemTouchStart(`noteFolder-${folder.id}`)}
                         onTouchMove={handleListTouchMove}
@@ -1641,6 +1767,12 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
                         {isExpanded ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
                         <FolderOutlined />
                         <span className="list-name">{folder.name}</span>
+                        {isLocked && (
+                          <LockOutlined
+                            style={{ fontSize: 12, color: 'var(--ant-color-text-tertiary)' }}
+                            title="已设置访问密码"
+                          />
+                        )}
                         {(isHovered || mobileMenuKey === `noteFolder-${folder.id}`) ? (
                           <Dropdown
                             menu={{ items: getNoteFolderContextMenuItems(folder) }}
@@ -1996,6 +2128,7 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
           setCreateNoteFolderModalVisible(false);
           setNewNoteFolderName('');
           setNewNoteFolderColor('#1677ff');
+          setNewNoteFolderPassword('');
         }}
         confirmLoading={createNoteFolderLoading}
         okText="创建"
@@ -2010,11 +2143,27 @@ const AppSider: React.FC<AppSiderProps> = ({ user, onNavigate, panelCollapsed = 
             onPressEnter={handleCreateNoteFolder}
           />
         </div>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ marginBottom: 8 }}>访问密码（可选）</div>
+          <Input.Password
+            placeholder="留空表示不加密，设置后需密码查看笔记"
+            value={newNoteFolderPassword}
+            onChange={e => setNewNoteFolderPassword(e.target.value)}
+          />
+        </div>
         <div>
           <div style={{ marginBottom: 8 }}>颜色</div>
           <ColorPicker value={newNoteFolderColor} onChange={setNewNoteFolderColor} />
         </div>
       </Modal>
+
+      {/* 笔记文件夹密码解锁 Modal */}
+      <NoteUnlockModal
+        open={noteUnlockQueue.length > 0}
+        folder={noteUnlockQueue[0] || null}
+        onCancel={closeNoteUnlock}
+        onUnlocked={handleNoteUnlockComplete}
+      />
 
       {/* 新建/编辑过滤器 Modal */}
       <Modal

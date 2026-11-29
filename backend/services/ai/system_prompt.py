@@ -19,6 +19,7 @@ from database.dao.note_dao import note_dao
 from database.dao.tag_dao import tag_dao
 from database.dao.task_dao import task_dao
 from utils.logger import logger
+from utils import note_lock
 
 from .formatters import get_formatter
 
@@ -29,7 +30,9 @@ def _collect_snapshot(user_id: str) -> dict:
     # 已完成任务对 create/update/delete 决策几乎无价值，反而占用 token 和注意力。
     # 用户若需要查询已完成任务，会通过 list_tasks 工具显式发起。
     tasks = task_dao.get_user_tasks(user_id, exclude_status="completed", limit=50)
-    notes = note_dao.get_user_notes(user_id, limit=20)
+    notes = note_dao.get_user_notes(
+        user_id, limit=20, exclude_folder_ids=note_lock.locked_folder_ids_for_user(user_id)
+    )
     counters = counter_dao.get_user_counters(user_id, limit=50)
     countdowns = countdown_dao.get_user_countdowns(user_id, limit=50)
     lists = list_dao.get_user_lists(user_id)

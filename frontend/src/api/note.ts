@@ -1,4 +1,5 @@
 import api from './index';
+import { setUnlockToken } from '../services/noteLock';
 import {
   NoteFolder,
   NoteFolderCreateRequest,
@@ -32,6 +33,20 @@ export const deleteNoteFolder = async (id: string): Promise<void> => {
 
 export const reorderNoteFolders = async (items: Array<{ id: string; order: number }>): Promise<void> => {
   return api.post('/note-folders/reorder', items);
+};
+
+// 校验文件夹访问密码，成功后把解锁令牌存到会话缓存，后续请求自动带上
+export const unlockNoteFolder = async (
+  id: string,
+  password: string
+): Promise<{ folder_id: string; unlock_token: string; expires_in_hours: number }> => {
+  const data = (await api.post(`/note-folders/${id}/unlock`, { password })) as unknown as {
+    folder_id: string;
+    unlock_token: string;
+    expires_in_hours: number;
+  };
+  setUnlockToken(data.folder_id || id, data.unlock_token);
+  return data;
 };
 
 // ========== 笔记 API ==========

@@ -16,10 +16,12 @@ import {
   TagOutlined,
   FolderOutlined,
   MoreOutlined,
+  LockOutlined,
 } from '@ant-design/icons';
 import TiptapEditor from '../components/TiptapEditor';
 import { Note, NoteFolder, Tag } from '../types';
 import { getNote, updateNote, deleteNote } from '../api/note';
+import NoteUnlockModal from '../components/NoteUnlockModal';
 import { getNoteFolders } from '../api/note';
 import { getTags } from '../api/tag';
 import './NotePage.less';
@@ -32,6 +34,9 @@ const NotePage: React.FC = () => {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState<string | undefined>('');
+  // 笔记所在文件夹被加密且当前未解锁时，记录需要解锁的文件夹 ID
+  const [lockedFolderId, setLockedFolderId] = useState<string | null>(null);
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
 
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -51,7 +56,16 @@ const NotePage: React.FC = () => {
       setTitle(noteData.title);
       setContent(noteData.content);
       setSelectedTags(noteData.tags || []);
+      setLockedFolderId(null);
     } catch (error) {
+      const response = (error as { response?: { status?: number; data?: { code?: string; folder_id?: string } } })
+        .response;
+      if (response?.status === 403 && response.data?.code === 'note_folder_locked') {
+        // 加密文件夹：提示输入密码，解锁后重新拉取
+        setNote(null);
+        setLockedFolderId(response.data.folder_id || '');
+        return;
+      }
       console.error('Failed to fetch note:', error);
       message.error('获取笔记失败');
     } finally {
@@ -246,6 +260,48 @@ const NotePage: React.FC = () => {
       onClick: handleDeleteConfirm,
     },
   ];
+
+  // 待解锁的文件夹（后端只返回文件夹 ID，名称从已加载的文件夹列表里取）
+  const lockedFolder: NoteFolder | null = lockedFolderId
+    ? folders.find((folder) => folder.id === lockedFolderId) || {
+        id: lockedFolderId,
+        name: '加密文件夹',
+        user_id: '',
+        parent_id: null,
+        color: '#1677ff',
+        order: 0,
+        is_locked: true,
+        created_at: '',
+        updated_at: '',
+      }
+    : null;
+
+  if (lockedFolder) {
+    return (
+      <div className="note-page">
+        <Card className="note-container">
+          <Empty
+            image={<LockOutlined style={{ fontSize: 48, color: 'var(--ant-color-text-quaternary)' }} />}
+            description="该笔记所在文件夹已加密，请输入访问密码"
+          >
+            <Button type="primary" icon={<LockOutlined />} onClick={() => setUnlockModalOpen(true)}>
+              输入密码解锁
+            </Button>
+          </Empty>
+        </Card>
+        <NoteUnlockModal
+          open={unlockModalOpen}
+          folder={lockedFolder}
+          onCancel={() => setUnlockModalOpen(false)}
+          onUnlocked={() => {
+            setUnlockModalOpen(false);
+            setLockedFolderId(null);
+            fetchNote();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (!note_id || !note) {
     return (

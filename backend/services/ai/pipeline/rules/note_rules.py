@@ -5,6 +5,7 @@ import re
 from typing import Optional
 
 from database.dao.note_dao import note_dao
+from utils import note_lock
 
 from ..base import ChatContext, ResolutionResult, ResolutionStatus
 from .shared.entity_matcher import match_entities
@@ -18,7 +19,10 @@ _DELETE_PATTERN = re.compile(
 _QUERY_PATTERN = re.compile(r"^(?:列出|查看|显示|查)(?:所有|全部)?(?:的)?笔记$")
 
 def _resolve_note_target(user_id: str, keyword: str) -> list[dict]:
-    notes = note_dao.get_user_notes(user_id, skip=0, limit=200)
+    notes = note_dao.get_user_notes(
+        user_id, skip=0, limit=200,
+        exclude_folder_ids=note_lock.locked_folder_ids_for_user(user_id),
+    )
     return match_entities(keyword, notes)
 
 class CreateNoteRule:

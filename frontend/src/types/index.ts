@@ -344,6 +344,8 @@ export interface NoteFolder {
   parent_id: string | null;
   color: string;
   order: number;
+  /** 是否设置了访问密码（密码为祖先文件夹设置时该字段为 false，但实际同样锁定） */
+  is_locked?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -353,6 +355,8 @@ export interface NoteFolderCreateRequest {
   parent_id?: string | null;
   color?: string;
   order?: number;
+  /** 设置访问密码（≥4 位），设置后文件夹内笔记需要密码查看 */
+  password?: string;
 }
 
 export interface NoteFolderUpdateRequest {
@@ -360,6 +364,10 @@ export interface NoteFolderUpdateRequest {
   parent_id?: string | null;
   color?: string;
   order?: number;
+  /** 设置/修改访问密码，传空字符串表示取消密码 */
+  password?: string;
+  /** 取消访问密码 */
+  clear_password?: boolean;
 }
 
 // 笔记类型

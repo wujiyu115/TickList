@@ -59,14 +59,24 @@ class NoteDAO:
         folder_id: Optional[str] = None,
         tags: Optional[List[str]] = None,
         skip: int = 0,
-        limit: int = 50
+        limit: int = 50,
+        exclude_folder_ids: Optional[List[str]] = None
     ) -> List[Dict]:
-        """获取用户笔记列表（支持按文件夹和标签过滤）"""
+        """获取用户笔记列表（支持按文件夹和标签过滤）
+
+        exclude_folder_ids: 需要隐藏的文件夹（加密文件夹及其子文件夹）
+        """
         session = self._get_session()
         try:
             query = session.query(NoteModel).filter(
                 NoteModel.user_id == user_id
             )
+
+            if exclude_folder_ids:
+                # NULL 文件夹（未分类）不参与 IN 比较，需显式保留
+                query = query.filter(
+                    or_(NoteModel.folder_id.is_(None), ~NoteModel.folder_id.in_(exclude_folder_ids))
+                )
 
             if folder_id is not None:
                 if folder_id == '':
@@ -135,13 +145,23 @@ class NoteDAO:
         finally:
             session.close()
 
-    def count_user_notes(self, user_id: str, folder_id: Optional[str] = None) -> int:
+    def count_user_notes(
+        self,
+        user_id: str,
+        folder_id: Optional[str] = None,
+        exclude_folder_ids: Optional[List[str]] = None
+    ) -> int:
         """统计用户笔记数量"""
         session = self._get_session()
         try:
             query = session.query(NoteModel).filter(
                 NoteModel.user_id == user_id
             )
+            if exclude_folder_ids:
+                # NULL 文件夹（未分类）不参与 IN 比较，需显式保留
+                query = query.filter(
+                    or_(NoteModel.folder_id.is_(None), ~NoteModel.folder_id.in_(exclude_folder_ids))
+                )
             if folder_id is not None:
                 if folder_id == '':
                     query = query.filter(NoteModel.folder_id == None)
