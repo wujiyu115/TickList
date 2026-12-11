@@ -29,6 +29,8 @@ import type { MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { Task, TaskList, Tag } from '../types';
 import { useTaskContext } from '../contexts/TaskContext';
+import { useOptionalFocus } from '../contexts/FocusContext';
+import { isFocusShieldHost } from '../services/focusHost';
 import { duplicateTask, restoreTask, permanentDeleteTask, moveTask } from '../api/task';
 import { getLists } from '../api/list';
 import { getTags } from '../api/tag';
@@ -45,6 +47,7 @@ interface TaskContextMenuProps {
 
 const TaskContextMenu: React.FC<TaskContextMenuProps> = ({ task, onClose, isTrashView, onMoveUp, onMoveDown, canMoveUp, canMoveDown }) => {
   const { updateTaskData, deleteTaskData, refreshTasks, addTask, selectTask, tasks: allTasks } = useTaskContext();
+  const focus = useOptionalFocus();
   const navigate = useNavigate();
 
   // 通过 child_ids 推导当前任务的父任务
@@ -401,7 +404,11 @@ const TaskContextMenu: React.FC<TaskContextMenuProps> = ({ task, onClose, isTras
           break;
 
         case 'focus-pomodoro':
-          navigate(`/pomodoro?task_id=${task.id}&mode=pomodoro`);
+          if (isFocusShieldHost() && focus) {
+            focus.handleStart(task.id);
+          } else {
+            navigate(`/pomodoro?task_id=${task.id}&mode=pomodoro`);
+          }
           break;
 
         case 'focus-stopwatch':

@@ -69,6 +69,8 @@ export const useFocus = () => {
   return ctx;
 };
 
+export const useOptionalFocus = () => useContext(FocusContext);
+
 interface FocusProviderProps {
   children: ReactNode;
   currentUserId?: string | null;

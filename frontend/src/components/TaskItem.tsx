@@ -10,6 +10,7 @@ import { useDragContext } from '../contexts/DragContext';
 import { useLongPress } from '../hooks/useLongPress';
 import { reorderTasks, moveTask } from '../api/task';
 import { isFocusShieldHost } from '../services/focusHost';
+import { useOptionalFocus } from '../contexts/FocusContext';
 import TaskContextMenu from './TaskContextMenu';
 import DragIndicator from './DragIndicator';
 import './TaskItem.less';
@@ -34,6 +35,7 @@ const supportsHover = window.matchMedia('(hover: hover)').matches;
 const TaskItem: React.FC<TaskItemProps> = ({ task, allTasks, depth = 0, hideDetails, lists, onMoveUp, onMoveDown, canMoveUp, canMoveDown, onEnterAdd, initialEditing }) => {
   const { updateTaskData, selectTask, selectedTask, refreshTasks, addTask } = useTaskContext();
   const { dragSource, dragTarget, dragStartX, setDragSource, setDragTarget, setDragStartX, clearDrag } = useDragContext();
+  const focus = useOptionalFocus();
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(true);
   const [contextMenuVisible, setContextMenuVisible] = useState(false);
@@ -278,7 +280,11 @@ const TaskItem: React.FC<TaskItemProps> = ({ task, allTasks, depth = 0, hideDeta
 
   const handleStartHostedFocus = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    navigate(`/pomodoro?task_id=${encodeURIComponent(task.id)}&mode=pomodoro`);
+    if (focus) {
+      focus.handleStart(task.id);
+    } else {
+      navigate(`/pomodoro?task_id=${encodeURIComponent(task.id)}&mode=pomodoro`);
+    }
   };
 
   const handleStatusToggle = async () => {

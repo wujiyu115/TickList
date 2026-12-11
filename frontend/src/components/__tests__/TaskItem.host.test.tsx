@@ -8,6 +8,7 @@ import type { Task } from '../../types';
 
 const mocks = vi.hoisted(() => ({
   isHost: vi.fn(),
+  handleStart: vi.fn(),
   selectTask: vi.fn(),
   updateTaskData: vi.fn(),
   refreshTasks: vi.fn(),
@@ -22,6 +23,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../services/focusHost', () => ({ isFocusShieldHost: mocks.isHost }));
+vi.mock('../../contexts/FocusContext', () => ({
+  useOptionalFocus: () => ({ handleStart: mocks.handleStart }),
+}));
 vi.mock('../../contexts/TaskContext', () => ({
   useTaskContext: () => ({
     selectedTask: null,
@@ -75,10 +79,14 @@ const LocationProbe = () => {
   return <output data-testid="location">{location.pathname}{location.search}</output>;
 };
 
-const renderTask = (props: Partial<React.ComponentProps<typeof TaskItem>> = {}, parentProps: React.HTMLAttributes<HTMLDivElement> = {}) => {
+const renderTask = (
+  props: Partial<React.ComponentProps<typeof TaskItem>> = {},
+  parentProps: React.HTMLAttributes<HTMLDivElement> = {},
+  initialEntry = '/',
+) => {
   const task = props.task ?? baseTask;
   return render(
-    <MemoryRouter initialEntries={['/']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <div {...parentProps}>
         <TaskItem task={task} allTasks={[task]} {...props} />
       </div>
@@ -132,12 +140,23 @@ describe('TaskItem hosted focus shortcut', () => {
     expect(screen.queryByRole('button', { name: /开始番茄专注/ })).not.toBeInTheDocument();
   });
 
-  it('navigates with an encoded task id without selecting, completing or editing', async () => {
+  it('starts hosted focus directly with the exact task id without leaving the task list', async () => {
     const user = userEvent.setup();
-    renderTask({ task: { ...baseTask, id: 'task /中文?x=1&next=#z%' } });
+    const specialId = 'task /中文?x=1&next=#z%';
+    renderTask({ task: { ...baseTask, id: specialId } });
     await user.click(focusButton());
-    expect(screen.getByTestId('location').textContent).toBe('/pomodoro?task_id=task%20%2F%E4%B8%AD%E6%96%87%3Fx%3D1%26next%3D%23z%25&mode=pomodoro');
+    expect(mocks.handleStart).toHaveBeenCalledExactlyOnceWith(specialId);
+    expect(screen.getByTestId('location').textContent).toBe('/');
     expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expectTaskUnchanged();
+  });
+
+  it('preserves the current list route query when starting hosted focus inline', async () => {
+    const user = userEvent.setup();
+    renderTask({}, {}, '/?list_id=work');
+    await user.click(focusButton());
+    expect(mocks.handleStart).toHaveBeenCalledExactlyOnceWith(baseTask.id);
+    expect(screen.getByTestId('location').textContent).toBe('/?list_id=work');
     expectTaskUnchanged();
   });
 
@@ -149,7 +168,8 @@ describe('TaskItem hosted focus shortcut', () => {
     await user.tab();
     expect(focusButton()).toHaveFocus();
     await user.keyboard(key);
-    expect(screen.getByTestId('location').textContent).toBe('/pomodoro?task_id=task-1&mode=pomodoro');
+    expect(mocks.handleStart).toHaveBeenCalledExactlyOnceWith('task-1');
+    expect(screen.getByTestId('location').textContent).toBe('/');
     expectTaskUnchanged();
   });
 
@@ -205,9 +225,8 @@ describe('TaskItem hosted focus shortcut', () => {
     renderTask({ task: parent, allTasks: [parent, child] });
     expect(screen.getAllByRole('button', { name: /开始番茄专注/ })).toHaveLength(2);
     await user.click(focusButton(child.title));
-    const route = new URL(screen.getByTestId('location').textContent!, 'https://ticklist.test');
-    expect(route.pathname).toBe('/pomodoro');
-    expect(Array.from(route.searchParams.entries())).toEqual([['task_id', child.id], ['mode', 'pomodoro']]);
+    expect(mocks.handleStart).toHaveBeenCalledExactlyOnceWith(child.id);
+    expect(screen.getByTestId('location').textContent).toBe('/');
     expectTaskUnchanged();
   });
 });
